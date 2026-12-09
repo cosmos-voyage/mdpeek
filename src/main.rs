@@ -1,3 +1,7 @@
+// Release builds are pure GUI: no console window pops up on Windows.
+// Debug builds keep the console for log output.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod assets;
 mod render;
 
