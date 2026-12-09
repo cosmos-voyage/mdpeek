@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mdpeek</title>
+<link rel="stylesheet" href="katex.min.css">
+<link rel="stylesheet" id="hl-light" href="highlight-light.css">
+<link rel="stylesheet" id="hl-dark" href="highlight-dark.css" disabled>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<nav id="toc" class="collapsed">
+  <div id="toc-header">大纲</div>
+  <div id="toc-list"></div>
+</nav>
+
+<main id="main">
+  <article id="content">
+    <div class="landing">
+      <h1>mdpeek</h1>
+      <p>把 <code>.md</code> 文件拖进窗口，或按 <kbd>Ctrl</kbd>+<kbd>O</kbd> 打开。</p>
+      <p class="dim">命令行用法：<code>mdpeek path/to/file.md</code></p>
+    </div>
+  </article>
+</main>
+
+<div id="toolbar">
+  <button id="btn-toc" title="大纲 (Ctrl+B)">☰</button>
+  <button id="btn-theme" title="切换主题">◐</button>
+</div>
+
+<div id="searchbar" hidden>
+  <input id="search-input" type="text" placeholder="搜索… (Enter 下一个 / Shift+Enter 上一个)">
+  <span id="search-count"></span>
+  <button id="search-close" title="关闭 (Esc)">×</button>
+</div>
+
+<script src="katex.min.js"></script>
+<script src="auto-render.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

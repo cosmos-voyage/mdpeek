@@ -1,0 +1,24 @@
+[package]
+name = "mdpeek"
+version = "0.1.0"
+edition = "2021"
+description = "Extremely lightweight Markdown reader using the system webview"
+license = "MIT"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[dependencies]
+wry = "0.55"
+tao = "0.35"
+http = "1"
+comrak = "0.29"
+syntect = { version = "5", default-features = false, features = ["default-fancy"] }
+notify = "6"
+rfd = "0.15"
+webbrowser = "1"
+urlencoding = "2"
