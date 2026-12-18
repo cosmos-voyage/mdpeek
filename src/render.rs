@@ -19,6 +19,12 @@ pub struct Renderer {
     highlighter: SyntectAdapter,
 }
 
+impl Default for Renderer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Renderer {
     pub fn new() -> Self {
         let syntax_set = SyntaxSet::load_defaults_newlines();
@@ -247,7 +253,10 @@ fn shield_math(markdown: &str) -> (Cow<'_, str>, Vec<String>) {
             let mut closed = false;
             while j < bytes.len() {
                 if bytes[j] == b'\\' {
-                    j += 2;
+                    j += 1;
+                    if let Some(ch) = markdown[j..].chars().next() {
+                        j += ch.len_utf8();
+                    }
                     continue;
                 }
                 if bytes[j] == b'$' {
@@ -332,4 +341,45 @@ fn html_escape(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shield_math_handles_utf8_escape_and_trailing_backslash() {
+        let (out1, spans1) = shield_math(r"$a\中文$");
+        assert_eq!(spans1, vec![r"$a\中文$"]);
+        assert!(out1.contains("mdpeekmath0x"));
+
+        let (out2, spans2) = shield_math("trailing \\$x\\");
+        assert!(spans2.is_empty());
+        assert_eq!(out2, "trailing \\$x\\");
+    }
+
+    #[test]
+    fn render_preserves_inline_and_display_math() {
+        let renderer = Renderer::new();
+        let html = renderer.render("Inline $a_b$ and $$\\sum_{i=1}^n x_i$$", Path::new("."));
+        assert!(html.contains("$a_b$"));
+        assert!(html.contains("$$\\sum_{i=1}^n x_i$$"));
+    }
+
+    #[test]
+    fn hoist_mermaid_blocks_escapes_html() {
+        let md = "```mermaid\nA[\"x < y\"] --> B\n```\n";
+        let hoisted = hoist_mermaid_blocks(md);
+        assert!(hoisted.contains("<div class=\"mermaid\">A[\"x &lt; y\"] --&gt; B\n</div>"));
+    }
+
+    #[test]
+    fn rewrite_image_url_keeps_remote_and_rewrites_relative() {
+        assert_eq!(
+            rewrite_image_url("https://example.com/a.png", Path::new(".")),
+            "https://example.com/a.png"
+        );
+        let local = rewrite_image_url("img/pic.png", Path::new("."));
+        assert!(local.starts_with("img?p="));
+    }
 }

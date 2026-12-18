@@ -57,6 +57,17 @@ pub fn lookup(path: &str) -> Option<(&'static str, &'static [u8])> {
     Some((mime, bytes))
 }
 
+/// Return true only for supported image extensions.
+pub fn is_allowed_image(path: &std::path::Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .as_deref(),
+        Some("png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "bmp" | "ico" | "avif")
+    )
+}
+
 /// Guess a MIME type for an image file read from disk.
 pub fn image_mime(path: &std::path::Path) -> &'static str {
     match path

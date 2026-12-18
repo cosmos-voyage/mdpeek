@@ -4,6 +4,11 @@ version = "0.1.0"
 edition = "2021"
 description = "Extremely lightweight Markdown reader using the system webview"
 license = "MIT"
+repository = "https://github.com/cosmos-voyage/mdpeek"
+homepage = "https://github.com/cosmos-voyage/mdpeek"
+readme = "README.md"
+keywords = ["markdown", "viewer", "webview", "wry", "desktop"]
+categories = ["text-processing", "gui"]
 
 [profile.release]
 opt-level = "z"

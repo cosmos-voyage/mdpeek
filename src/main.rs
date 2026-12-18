@@ -8,13 +8,14 @@ mod render;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::{Window, WindowBuilder};
-use wry::http::{header, Request, Response};
+use wry::http::{header, Request, Response, StatusCode};
 use wry::{DragDropEvent, NewWindowResponse, WebView, WebViewBuilder};
 
 use render::Renderer;
@@ -36,6 +37,7 @@ struct App {
     webview: WebView,
     renderer: Renderer,
     current: Option<PathBuf>,
+    allowed_base: Arc<Mutex<Option<PathBuf>>>,
     _watcher: Option<RecommendedWatcher>,
     pending_reload: Option<Instant>,
     proxy: EventLoopProxy<UserEvent>,
@@ -58,6 +60,9 @@ impl App {
             }
         };
         let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        if let Ok(mut guard) = self.allowed_base.lock() {
+            *guard = Some(base.canonicalize().unwrap_or_else(|_| base.clone()));
+        }
         let html = self.renderer.render(&markdown, &base);
         let name = path
             .file_name()
@@ -142,13 +147,15 @@ fn main() {
     let renderer = Renderer::new();
     let hl_light = renderer.highlight_css_light();
     let hl_dark = renderer.highlight_css_dark();
+    let allowed_base: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
+    let serve_allowed = Arc::clone(&allowed_base);
 
     let ipc_proxy = proxy.clone();
     let drop_proxy = proxy.clone();
 
     let builder = WebViewBuilder::new()
         .with_custom_protocol("mdpeek".into(), move |_id, request| {
-            serve(request, &hl_light, &hl_dark)
+            serve(request, &hl_light, &hl_dark, &serve_allowed)
         })
         .with_url("mdpeek://localhost/index.html")
         .with_ipc_handler(move |request: Request<String>| {
@@ -194,6 +201,7 @@ fn main() {
         webview,
         renderer,
         current: initial_file,
+        allowed_base,
         _watcher: None,
         pending_reload: None,
         proxy: proxy.clone(),
@@ -254,39 +262,58 @@ fn serve(
     request: Request<Vec<u8>>,
     hl_light: &str,
     hl_dark: &str,
+    allowed_base: &Arc<Mutex<Option<PathBuf>>>,
 ) -> Response<std::borrow::Cow<'static, [u8]>> {
     let path = request.uri().path().to_string();
-    let respond = |mime: &str, bytes: Vec<u8>| {
+    let respond = |status: StatusCode, mime: &str, bytes: Vec<u8>| {
         Response::builder()
+            .status(status)
             .header(header::CONTENT_TYPE, mime)
-            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
             .body(bytes)
             .unwrap()
             .map(Into::into)
     };
 
     if path == "/highlight-light.css" {
-        return respond("text/css", hl_light.as_bytes().to_vec());
+        return respond(StatusCode::OK, "text/css", hl_light.as_bytes().to_vec());
     }
     if path == "/highlight-dark.css" {
-        return respond("text/css", hl_dark.as_bytes().to_vec());
+        return respond(StatusCode::OK, "text/css", hl_dark.as_bytes().to_vec());
     }
     if path == "/img" {
         if let Some(query) = request.uri().query() {
             if let Some(encoded) = query.strip_prefix("p=") {
                 if let Ok(decoded) = urlencoding::decode(encoded) {
                     let file = PathBuf::from(decoded.as_ref());
-                    if let Ok(bytes) = std::fs::read(&file) {
-                        return respond(assets::image_mime(&file), bytes);
+                    if !assets::is_allowed_image(&file) {
+                        return respond(StatusCode::FORBIDDEN, "text/plain", b"forbidden".to_vec());
+                    }
+                    let Ok(canonical_file) = file.canonicalize() else {
+                        return respond(StatusCode::NOT_FOUND, "text/plain", b"not found".to_vec());
+                    };
+                    let allowed = allowed_base.lock().ok().is_some_and(|guard| {
+                        guard
+                            .as_ref()
+                            .is_some_and(|base| canonical_file.starts_with(base))
+                    });
+                    if !allowed {
+                        return respond(StatusCode::FORBIDDEN, "text/plain", b"forbidden".to_vec());
+                    }
+                    if let Ok(bytes) = std::fs::read(&canonical_file) {
+                        return respond(
+                            StatusCode::OK,
+                            assets::image_mime(&canonical_file),
+                            bytes,
+                        );
                     }
                 }
             }
         }
-        return respond("text/plain", b"not found".to_vec());
+        return respond(StatusCode::NOT_FOUND, "text/plain", b"not found".to_vec());
     }
     match assets::lookup(&path) {
-        Some((mime, bytes)) => respond(mime, bytes.to_vec()),
-        None => respond("text/plain", b"not found".to_vec()),
+        Some((mime, bytes)) => respond(StatusCode::OK, mime, bytes.to_vec()),
+        None => respond(StatusCode::NOT_FOUND, "text/plain", b"not found".to_vec()),
     }
 }
 
