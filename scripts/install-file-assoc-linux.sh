@@ -2,7 +2,9 @@
 # Register mdpeek as the default handler for text/markdown on Linux (current user).
 set -e
 
-EXE="$(cd "$(dirname "$0")/.." && pwd)/target/release/mdpeek"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+EXE="$ROOT/mdpeek"
+[ -x "$EXE" ] || EXE="$ROOT/target/release/mdpeek"
 [ -x "$EXE" ] || EXE="$(command -v mdpeek || true)"
 if [ -z "$EXE" ]; then
   echo "mdpeek binary not found. Build it first (cargo build --release)." >&2

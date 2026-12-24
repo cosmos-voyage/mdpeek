@@ -6,8 +6,10 @@
 #   - or: duti -s com.mdpeek.app net.daringfireball.markdown all   (needs duti)
 set -e
 
-EXE="$(cd "$(dirname "$0")/.." && pwd)/target/release/mdpeek"
-[ -x "$EXE" ] || { echo "Build first: cargo build --release" >&2; exit 1; }
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+EXE="$ROOT/mdpeek"
+[ -x "$EXE" ] || EXE="$ROOT/target/release/mdpeek"
+[ -x "$EXE" ] || { echo "mdpeek binary not found. Build first (cargo build --release) or run from release archive." >&2; exit 1; }
 
 APP="$HOME/Applications/mdpeek.app"
 mkdir -p "$APP/Contents/MacOS"

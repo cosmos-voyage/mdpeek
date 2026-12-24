@@ -44,7 +44,7 @@ struct App {
 }
 
 impl App {
-    fn load_file(&mut self, path: &Path) {
+    fn load_file(&mut self, path: &Path, preserve_scroll: bool) {
         let path = match path.canonicalize() {
             Ok(p) => p,
             Err(_) => path.to_path_buf(),
@@ -70,11 +70,14 @@ impl App {
             .unwrap_or_else(|| "mdpeek".into());
         self.window.set_title(&format!("{name} — mdpeek"));
         let _ = self.webview.evaluate_script(&format!(
-            "window.MDPEEK.setContent({title}, {html})",
+            "window.MDPEEK.setContent({title}, {html}, {preserve_scroll})",
             title = js_string(&name),
             html = js_string(&html),
+            preserve_scroll = if preserve_scroll { "true" } else { "false" },
         ));
-        self.watch(&path);
+        if self.current.as_deref() != Some(path.as_path()) || self._watcher.is_none() {
+            self.watch(&path);
+        }
         self.current = Some(path);
     }
 
@@ -83,6 +86,7 @@ impl App {
             Some(d) => d.to_path_buf(),
             None => return,
         };
+        let target_name = path.file_name().map(std::ffi::OsStr::to_os_string);
         let proxy = self.proxy.clone();
         let mut watcher = match notify::recommended_watcher(
             move |res: Result<notify::Event, notify::Error>| {
@@ -91,7 +95,12 @@ impl App {
                     event.kind,
                     notify::EventKind::Modify(_) | notify::EventKind::Create(_) | notify::EventKind::Remove(_)
                 );
-                if dominated {
+                let matches_target = event.paths.is_empty()
+                    || event
+                        .paths
+                        .iter()
+                        .any(|p| p.file_name() == target_name.as_deref());
+                if dominated && matches_target {
                     let _ = proxy.send_event(UserEvent::Watch);
                 }
             }
@@ -111,7 +120,7 @@ impl App {
             .add_filter("Markdown", &["md", "markdown", "mdown", "mkd"])
             .pick_file()
         {
-            self.load_file(&path);
+            self.load_file(&path, false);
         }
     }
 
@@ -121,7 +130,7 @@ impl App {
                 self.pending_reload = None;
                 if let Some(path) = self.current.clone() {
                     if path.exists() {
-                        self.load_file(&path);
+                        self.load_file(&path, true);
                     }
                 }
             }
@@ -175,12 +184,16 @@ fn main() {
             {
                 true
             } else {
-                let _ = webbrowser::open(&url);
+                if is_allowed_external_url(&url) {
+                    let _ = webbrowser::open(&url);
+                }
                 false
             }
         })
         .with_new_window_req_handler(|url, _| {
-            let _ = webbrowser::open(&url);
+            if is_allowed_external_url(&url) {
+                let _ = webbrowser::open(&url);
+            }
             NewWindowResponse::Deny
         });
 
@@ -221,20 +234,15 @@ fn main() {
             Event::UserEvent(UserEvent::Ipc(msg)) => match msg.trim() {
                 "ready" => {
                     if let Some(path) = app.current.clone() {
-                        app.load_file(&path);
+                        app.load_file(&path, false);
                     }
                 }
                 "open" => app.open_dialog(),
                 _ => {}
             },
             Event::UserEvent(UserEvent::Drop(paths)) => {
-                if let Some(path) = paths.into_iter().find(|p| {
-                    p.extension()
-                        .and_then(|e| e.to_str())
-                        .map(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
-                        .unwrap_or(false)
-                }) {
-                    app.load_file(&path);
+                if let Some(path) = paths.into_iter().find(|p| is_markdown_path(p)) {
+                    app.load_file(&path, false);
                 }
             }
             Event::UserEvent(UserEvent::Watch) => {
@@ -248,6 +256,20 @@ fn main() {
             _ => {}
         }
     });
+}
+
+fn is_allowed_external_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")
+}
+
+fn is_markdown_path(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        e.eq_ignore_ascii_case("md")
+            || e.eq_ignore_ascii_case("markdown")
+            || e.eq_ignore_ascii_case("mdown")
+            || e.eq_ignore_ascii_case("mkd")
+    })
 }
 
 fn next_flow(app: &App) -> ControlFlow {
@@ -339,4 +361,29 @@ fn js_string(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allowed_external_url_allowlist() {
+        assert!(is_allowed_external_url("https://example.com"));
+        assert!(is_allowed_external_url("HTTP://example.com/a"));
+        assert!(is_allowed_external_url("mailto:hi@example.com"));
+        assert!(!is_allowed_external_url("file:///C:/Windows/System32/cmd.exe"));
+        assert!(!is_allowed_external_url("ms-msdt:/id PCWDiagnostic"));
+        assert!(!is_allowed_external_url("javascript:alert(1)"));
+    }
+
+    #[test]
+    fn markdown_path_extensions() {
+        assert!(is_markdown_path(Path::new("README.md")));
+        assert!(is_markdown_path(Path::new("note.MARKDOWN")));
+        assert!(is_markdown_path(Path::new("doc.mdown")));
+        assert!(is_markdown_path(Path::new("doc.mkd")));
+        assert!(!is_markdown_path(Path::new("image.png")));
+        assert!(!is_markdown_path(Path::new("noext")));
+    }
 }

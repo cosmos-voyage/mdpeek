@@ -287,11 +287,12 @@
   /* ---------- host API ---------- */
 
   window.MDPEEK = {
-    setContent: function (title, html) {
+    setContent: function (title, html, preserveScroll) {
+      var prevY = preserveScroll ? window.scrollY : 0;
       document.title = title + " — mdpeek";
       contentEl.innerHTML = html;
-      window.scrollTo(0, 0);
       postProcess();
+      window.scrollTo(0, preserveScroll ? prevY : 0);
     },
     showError: function (message) {
       contentEl.innerHTML =

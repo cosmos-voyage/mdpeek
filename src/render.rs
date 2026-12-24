@@ -224,10 +224,11 @@ fn math_placeholder(i: usize) -> String {
     format!("{MATH_PLACEHOLDER}{i}x")
 }
 
-/// Pull `$...$` and `$$...$$` spans out of the source so comrak cannot
-/// mangle them; placeholders are plain alphanumerics and survive parsing.
+/// Pull `$...$`, `$$...$$`, `\(...\)`, and `\[...\]` spans out of the source
+/// so comrak cannot mangle them; placeholders are plain alphanumerics and
+/// survive parsing.
 fn shield_math(markdown: &str) -> (Cow<'_, str>, Vec<String>) {
-    if !markdown.contains('$') {
+    if !markdown.contains('$') && !markdown.contains("\\(") && !markdown.contains("\\[") {
         return (Cow::Borrowed(markdown), Vec::new());
     }
     let bytes = markdown.as_bytes();
@@ -235,16 +236,62 @@ fn shield_math(markdown: &str) -> (Cow<'_, str>, Vec<String>) {
     let mut out = String::with_capacity(markdown.len());
     let mut i = 0;
     let mut in_fence = false;
+    let mut fence_len = 0usize;
     while i < bytes.len() {
-        // Track fenced code blocks; math inside must not be touched.
+        // Track fenced code blocks and inline code spans; math inside must not be touched.
         if bytes[i] == b'`' {
             let run = bytes[i..].iter().take_while(|&&b| b == b'`').count();
             if run >= 3 && line_start(bytes, i) {
-                in_fence = !in_fence;
+                if !in_fence {
+                    in_fence = true;
+                    fence_len = run;
+                } else if run >= fence_len {
+                    in_fence = false;
+                    fence_len = 0;
+                }
+                out.push_str(&markdown[i..i + run]);
+                i += run;
+                continue;
             }
-            out.push('`');
-            i += 1;
+            if !in_fence {
+                if let Some(end) = find_inline_code_end(bytes, i, run) {
+                    out.push_str(&markdown[i..end]);
+                    i = end;
+                    continue;
+                }
+                out.push_str(&markdown[i..i + run]);
+                i += run;
+                continue;
+            }
+            out.push_str(&markdown[i..i + run]);
+            i += run;
             continue;
+        }
+        if !in_fence && bytes[i] == b'\\' {
+            match bytes.get(i + 1) {
+                Some(b'$') => {
+                    out.push_str("\\$");
+                    i += 2;
+                    continue;
+                }
+                Some(b'(') => {
+                    if let Some(end) = find_latex_end(markdown, i + 2, b')', false) {
+                        spans.push(markdown[i..end].to_string());
+                        out.push_str(&math_placeholder(spans.len() - 1));
+                        i = end;
+                        continue;
+                    }
+                }
+                Some(b'[') => {
+                    if let Some(end) = find_latex_end(markdown, i + 2, b']', true) {
+                        spans.push(markdown[i..end].to_string());
+                        out.push_str(&math_placeholder(spans.len() - 1));
+                        i = end;
+                        continue;
+                    }
+                }
+                _ => {}
+            }
         }
         if bytes[i] == b'$' && !in_fence {
             let display = bytes.get(i + 1) == Some(&b'$');
@@ -296,6 +343,45 @@ fn shield_math(markdown: &str) -> (Cow<'_, str>, Vec<String>) {
     }
 }
 
+fn find_inline_code_end(bytes: &[u8], start: usize, run: usize) -> Option<usize> {
+    let mut j = start + run;
+    while j < bytes.len() {
+        if bytes[j] == b'`' {
+            let close_run = bytes[j..].iter().take_while(|&&b| b == b'`').count();
+            if close_run == run {
+                return Some(j + close_run);
+            }
+            j += close_run;
+            continue;
+        }
+        j += 1;
+    }
+    None
+}
+
+fn find_latex_end(markdown: &str, start: usize, close_char: u8, allow_newline: bool) -> Option<usize> {
+    let bytes = markdown.as_bytes();
+    let mut j = start;
+    while j < bytes.len() {
+        if !allow_newline && bytes[j] == b'\n' {
+            return None;
+        }
+        if bytes[j] == b'\\' {
+            if bytes.get(j + 1) == Some(&close_char) {
+                return Some(j + 2);
+            }
+            j += 1;
+            if let Some(ch) = markdown[j..].chars().next() {
+                j += ch.len_utf8();
+            }
+            continue;
+        }
+        let ch = markdown[j..].chars().next().unwrap();
+        j += ch.len_utf8();
+    }
+    None
+}
+
 fn line_start(bytes: &[u8], i: usize) -> bool {
     i == 0 || bytes[i - 1] == b'\n'
 }
@@ -320,7 +406,9 @@ fn rewrite_image_url(url: &str, base_dir: &Path) -> String {
     {
         return url.to_string();
     }
-    let path = PathBuf::from(url);
+    let clean = url.split(['?', '#']).next().unwrap_or(url);
+    let decoded = urlencoding::decode(clean).unwrap_or(Cow::Borrowed(clean));
+    let path = PathBuf::from(decoded.as_ref());
     let abs = if path.is_absolute() {
         path
     } else {
@@ -381,5 +469,28 @@ mod tests {
         );
         let local = rewrite_image_url("img/pic.png", Path::new("."));
         assert!(local.starts_with("img?p="));
+    }
+
+    #[test]
+    fn shield_math_skips_inline_code_and_handles_latex_delimiters() {
+        let (out_code, spans_code) = shield_math("Use `$x$` literally and \\$100 and \\$200");
+        assert!(spans_code.is_empty());
+        assert_eq!(out_code, "Use `$x$` literally and \\$100 and \\$200");
+
+        let (out_latex, spans_latex) =
+            shield_math("Inline \\(a_b\\) and \\[\\sum_{i=1}^n x_i\\]");
+        assert_eq!(spans_latex, vec!["\\(a_b\\)", "\\[\\sum_{i=1}^n x_i\\]"]);
+        assert!(out_latex.contains("mdpeekmath0x"));
+        assert!(out_latex.contains("mdpeekmath1x"));
+    }
+
+    #[test]
+    fn rewrite_image_url_decodes_spaces_and_strips_query_hash() {
+        let local = rewrite_image_url("img/my%20pic.png?v=1#top", Path::new("."));
+        let encoded = local.strip_prefix("img?p=").expect("img?p= prefix");
+        let decoded = urlencoding::decode(encoded).expect("valid percent-encoding");
+        assert!(decoded.ends_with("my pic.png"));
+        assert!(!decoded.contains('?'));
+        assert!(!decoded.contains('#'));
     }
 }

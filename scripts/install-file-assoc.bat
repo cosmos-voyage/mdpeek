@@ -2,7 +2,8 @@
 rem Register .md file association for mdpeek (current user, no admin needed).
 rem Run this from anywhere; it locates mdpeek.exe next to this script's parent dir.
 setlocal
-set "EXE=%~dp0..\target\release\mdpeek.exe"
+set "EXE=%~dp0..\mdpeek.exe"
+if not exist "%EXE%" set "EXE=%~dp0..\target\release\mdpeek.exe"
 if not exist "%EXE%" set "EXE=%~dp0mdpeek.exe"
 if not exist "%EXE%" (
   echo mdpeek.exe not found. Build it first ^(cargo build --release^) or put mdpeek.exe next to this script.
