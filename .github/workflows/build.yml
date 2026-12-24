@@ -55,14 +55,14 @@ jobs:
             linux_deps: false
             run_tests: true
             unsigned: false
-          - os: macos-15
+          - os: macos-latest
             target: x86_64-apple-darwin
             ext: ""
             artifact: mdpeek-macos-x86_64-unsigned
             linux_deps: false
             run_tests: false
             unsigned: true
-          - os: macos-15
+          - os: macos-latest
             target: aarch64-apple-darwin
             ext: ""
             artifact: mdpeek-macos-aarch64-unsigned
